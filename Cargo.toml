@@ -1,0 +1,21 @@
+[package]
+name = "net_swiss_knife"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.29"
+egui = "0.29"
+sysinfo = "0.31"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["rustls-tls"] }
+open = "5"
+regex = "1"
+encoding_rs = "0.8"
+rfd = "0.15"
+rust_xlsxwriter = "0.79"
+printpdf = "0.7"
+image = { version = "0.25", default-features = false, features = ["ico"] }
+
+[build-dependencies]
+winres = "0.1"
