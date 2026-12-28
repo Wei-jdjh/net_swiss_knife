@@ -23,3 +23,6 @@ cargo build --release
 
 ## 版權聲明
 Copyright © 2026 林明緯 (新北市立正德國民中學). All Rights Reserved.
+
+## 授權條款 (License)
+本專案採用 [MIT License](LICENSE) 授權。
