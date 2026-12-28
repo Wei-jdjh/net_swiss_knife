@@ -1628,9 +1628,9 @@ impl NetToolApp {
         });
     }
 
-    // ---------- 分頁 9：程式設計與版權聲明 ----------
+    // ---------- 分頁 9：程式設計與授權聲明 ----------
     fn ui_about(&self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("程式設計與版權聲明").size(22.0).strong());
+        ui.label(RichText::new("程式設計與授權聲明").size(22.0).strong());
         ui.add_space(14.0);
 
         card_frame().show(ui, |ui| {
@@ -1655,13 +1655,13 @@ impl NetToolApp {
             ui.add_space(14.0);
 
             ui.label(
-                RichText::new("版權聲明與使用條款 (Copyright & License Notice)")
+                RichText::new("開源授權條款 (MIT License)")
                     .size(16.5)
                     .strong(),
             );
             ui.add_space(8.0);
             ui.label(
-                RichText::new("Copyright © 2026 林明緯. All Rights Reserved. ( 保留一切權利 )")
+                RichText::new("Copyright © 2026 林明緯 (Wei-jdjh)")
                     .size(15.5)
                     .strong()
                     .color(WARN_COLOR),
@@ -1670,22 +1670,16 @@ impl NetToolApp {
 
             ui.label(
                 RichText::new(
-                    "本軟體（含執行檔、原始碼及相關文件）受中華民國《著作權法》及國際著作權公約保護，其完整著作人格權與著作財產權均歸開發者 林明緯 所有。",
+                    "本軟體採用寬鬆的 MIT 授權條款 (MIT License) 釋出。",
                 )
                 .size(14.5),
             );
             ui.add_space(8.0);
-            ui.label(
-                RichText::new("依《著作權法》第 37 條規定，開發者授權使用者遵守以下條件：")
-                    .size(14.5),
-            );
-            ui.add_space(8.0);
 
             let terms = [
-                "1. 允許事項：任何人皆可免費下載、安裝及執行本軟體（僅限個人及非商業用途）。",
-                "2. 禁止修改：依《著作權法》第 28 條規定，未經開發者事前書面同意，嚴禁對本軟體進行任何形式之修改、改作、反編譯（Decompile）、逆向工程或衍生創作。",
-                "3. 禁止轉售與未經授權散布：未經同意，不得將本軟體用於販售、租賃，或移除本版權聲明後重新散布。",
-                "4. 免責聲明：本軟體依「現況」提供，開發者不對使用本軟體所生之任何直接或間接損害負賠償責任。",
+                "1. 允許事項：任何人皆可免費使用、複製、修改、合併、發布及散布本軟體與其原始碼（含個人與商業用途）。",
+                "2. 唯一條件：在所有副本或實質部分中，必須保留上述著作權聲明與本授權聲明。",
+                "3. 免責聲明：本軟體依「現況」提供，不附帶任何明示或默示保證；作者不對使用本軟體所生之任何損害負賠償責任。",
             ];
             for term in terms {
                 ui.label(RichText::new(term).size(14.0).color(TEXT_MAIN));
