@@ -16,6 +16,7 @@ use sysinfo::Networks;
 const BG_COLOR: Color32 = Color32::from_rgb(244, 246, 249);
 const CARD_BG: Color32 = Color32::WHITE;
 const BORDER_COLOR: Color32 = Color32::from_rgb(226, 232, 240);
+const INPUT_BORDER: Color32 = Color32::from_rgb(148, 163, 184); // 明顯的輸入框邊框色
 const PRIMARY: Color32 = Color32::from_rgb(37, 99, 235); // 科技藍
 const TEXT_MAIN: Color32 = Color32::from_rgb(30, 41, 59);
 const TEXT_MUTED: Color32 = Color32::from_rgb(100, 116, 139);
@@ -146,6 +147,7 @@ struct NetstatRow {
     foreign_addr: String,
     state: String,
     pid: String,
+    process_name: String,
 }
 
 struct NetToolApp {
@@ -189,6 +191,8 @@ struct NetToolApp {
     // 8. 連線監控 & 進階工具
     netstat_rows: Arc<Mutex<Vec<NetstatRow>>>,
     netstat_filter: String,
+    netstat_action_msg: String,
+    netstat_export_msg: String,
     arp_conflict_report: Arc<Mutex<String>>,
     mtu_target: String,
     mtu_result: Arc<Mutex<String>>,
@@ -240,6 +244,8 @@ impl Default for NetToolApp {
             ping_alerts: Arc::new(Mutex::new(Vec::new())),
             netstat_rows: Arc::new(Mutex::new(Vec::new())),
             netstat_filter: String::new(),
+            netstat_action_msg: String::new(),
+            netstat_export_msg: String::new(),
             arp_conflict_report: Arc::new(Mutex::new(
                 "點擊「檢查 IP 衝突」以分析本機 ARP 快取表".to_string(),
             )),
@@ -281,6 +287,7 @@ fn setup_chinese_fonts_and_style(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::light();
     visuals.panel_fill = BG_COLOR;
     visuals.window_fill = CARD_BG;
+    visuals.extreme_bg_color = Color32::WHITE; // 輸入框底色設為純白
     visuals.override_text_color = Some(TEXT_MAIN);
 
     let rounding = Rounding::same(8.0);
@@ -290,9 +297,10 @@ fn setup_chinese_fonts_and_style(ctx: &egui::Context) {
     visuals.widgets.noninteractive.rounding = rounding;
 
     visuals.widgets.inactive.bg_fill = Color32::from_rgb(241, 245, 249);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_COLOR);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.2_f32, INPUT_BORDER);
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(226, 232, 240);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(148, 163, 184));
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.5_f32, PRIMARY);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.8_f32, PRIMARY);
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
@@ -309,6 +317,49 @@ fn card_frame() -> egui::Frame {
         .rounding(Rounding::same(12.0))
         .stroke(Stroke::new(1.0_f32, BORDER_COLOR))
         .inner_margin(Margin::same(18.0))
+}
+
+/// 統一的明顯輸入框元件（白底、清晰邊框、聚焦變藍、與同行文字垂直置中對齊）
+fn styled_text_edit(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    width: f32,
+    height: f32,
+    hint: &str,
+) -> egui::Response {
+    let id = ui.make_persistent_id(hint);
+    let has_focus = ui.memory(|m| m.has_focus(id));
+    let stroke = if has_focus {
+        Stroke::new(2.0_f32, PRIMARY)
+    } else {
+        Stroke::new(1.2_f32, INPUT_BORDER)
+    };
+
+    ui.allocate_ui_with_layout(
+        Vec2::new(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            egui::Frame::none()
+                .fill(Color32::WHITE)
+                .stroke(stroke)
+                .rounding(Rounding::same(8.0))
+                .inner_margin(Margin::symmetric(10.0, 0.0))
+                .show(ui, |ui| {
+                    let inner_h = (height - 4.0).max(20.0);
+                    let inner_w = (width - 20.0).max(40.0);
+                    let edit = egui::TextEdit::singleline(text)
+                        .id(id)
+                        .frame(false)
+                        .hint_text(RichText::new(hint).color(Color32::from_rgb(148, 163, 184)))
+                        .desired_width(inner_w)
+                        .vertical_align(egui::Align::Center)
+                        .font(egui::TextStyle::Body);
+                    ui.add_sized([inner_w, inner_h], edit)
+                })
+                .inner
+        },
+    )
+    .inner
 }
 
 fn colored_button(ui: &mut egui::Ui, label: &str, bg: Color32, min_size: Vec2) -> egui::Response {
@@ -777,12 +828,12 @@ impl NetToolApp {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.label(RichText::new("目標網站 / IP：").size(15.0).strong());
-                    ui.add_sized(
-                        [280.0, 36.0],
-                        egui::TextEdit::singleline(&mut self.trace_target)
-                            .vertical_align(egui::Align::Center)
-                            .margin(Margin::symmetric(12.0, 6.0))
-                            .font(egui::TextStyle::Body),
+                    styled_text_edit(
+                        ui,
+                        &mut self.trace_target,
+                        280.0,
+                        36.0,
+                        "例如 8.8.8.8 或 www.google.com",
                     );
 
                     let tracing = *self.is_tracing.lock().unwrap();
@@ -910,12 +961,7 @@ impl NetToolApp {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.label(RichText::new("網段前綴：").size(15.0).strong());
-                    ui.add_sized(
-                        [140.0, 36.0],
-                        egui::TextEdit::singleline(&mut self.scan_prefix)
-                            .vertical_align(egui::Align::Center)
-                            .margin(Margin::symmetric(10.0, 6.0)),
-                    );
+                    styled_text_edit(ui, &mut self.scan_prefix, 150.0, 36.0, "例如 192.168.1");
                     ui.label(RichText::new("起始：").size(15.0));
                     ui.add(egui::DragValue::new(&mut self.scan_start).range(1..=254));
                     ui.label(RichText::new("結束：").size(15.0));
@@ -1128,12 +1174,7 @@ impl NetToolApp {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.label(RichText::new("查詢網域：").size(15.0).strong());
-                    ui.add_sized(
-                        [260.0, 36.0],
-                        egui::TextEdit::singleline(&mut self.dns_domain)
-                            .vertical_align(egui::Align::Center)
-                            .margin(Margin::symmetric(12.0, 6.0)),
-                    );
+                    styled_text_edit(ui, &mut self.dns_domain, 260.0, 36.0, "例如 www.google.com");
 
                     let querying = *self.is_querying_dns.lock().unwrap();
                     let (btn_label, btn_color) = if querying {
@@ -1249,12 +1290,7 @@ impl NetToolApp {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.label(RichText::new("監控目標：").size(15.0).strong());
-                    ui.add_sized(
-                        [200.0, 36.0],
-                        egui::TextEdit::singleline(&mut self.ping_target)
-                            .vertical_align(egui::Align::Center)
-                            .margin(Margin::symmetric(10.0, 6.0)),
-                    );
+                    styled_text_edit(ui, &mut self.ping_target, 200.0, 36.0, "例如 8.8.8.8");
                     ui.label(RichText::new("異常門檻 (ms)：").size(14.0));
                     ui.add(egui::DragValue::new(&mut self.ping_threshold_ms).range(10.0..=2000.0));
 
@@ -1481,7 +1517,7 @@ impl NetToolApp {
                 .strong(),
         );
         ui.label(
-            RichText::new("包含 Netstat 視覺化、ARP IP 衝突偵測與 MTU 路徑測試")
+            RichText::new("包含 Netstat 視覺化、程式名稱反查、單一連線斷線／結束程式、報表匯出、ARP 衝突偵測與 MTU 測試")
                 .size(13.5)
                 .color(TEXT_MUTED),
         );
@@ -1489,13 +1525,18 @@ impl NetToolApp {
 
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("ARP IP 衝突偵測").size(15.5).strong());
-                if primary_button(ui, "🛡 檢查 IP 衝突", Vec2::new(150.0, 34.0)).clicked() {
-                    let report = check_arp_conflicts();
-                    *self.arp_conflict_report.lock().unwrap() = report;
-                }
-            });
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 40.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(RichText::new("ARP IP 衝突偵測").size(15.5).strong());
+                    if primary_button(ui, "🛡 檢查 IP 衝突", Vec2::new(150.0, 34.0)).clicked()
+                    {
+                        let report = check_arp_conflicts();
+                        *self.arp_conflict_report.lock().unwrap() = report;
+                    }
+                },
+            );
             ui.add_space(4.0);
             ui.label(
                 RichText::new(self.arp_conflict_report.lock().unwrap().as_str())
@@ -1508,16 +1549,11 @@ impl NetToolApp {
             ui.add_space(10.0);
 
             ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 38.0),
+                Vec2::new(ui.available_width(), 40.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.label(RichText::new("MTU 測試目標：").size(15.0).strong());
-                    ui.add_sized(
-                        [180.0, 34.0],
-                        egui::TextEdit::singleline(&mut self.mtu_target)
-                            .vertical_align(egui::Align::Center)
-                            .margin(Margin::symmetric(10.0, 5.0)),
-                    );
+                    styled_text_edit(ui, &mut self.mtu_target, 180.0, 34.0, "例如 8.8.8.8");
                     let testing = *self.is_testing_mtu.lock().unwrap();
                     let (btn_label, btn_color) = if testing {
                         ("測試中…", SUCCESS_COLOR)
@@ -1555,7 +1591,7 @@ impl NetToolApp {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 38.0),
+                Vec2::new(ui.available_width(), 40.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.label(
@@ -1567,23 +1603,58 @@ impl NetToolApp {
                     if primary_button(ui, "↻ 重新整理連線", Vec2::new(150.0, 34.0)).clicked()
                     {
                         *self.netstat_rows.lock().unwrap() = read_netstat();
+                        self.netstat_action_msg.clear();
+                        self.netstat_export_msg.clear();
                     }
                     ui.add_space(12.0);
-                    ui.label("篩選：");
-                    ui.add_sized(
-                        [180.0, 32.0],
-                        egui::TextEdit::singleline(&mut self.netstat_filter)
-                            .vertical_align(egui::Align::Center)
-                            .margin(Margin::symmetric(8.0, 4.0)),
+                    ui.label(RichText::new("篩選：").size(14.5).strong());
+                    styled_text_edit(
+                        ui,
+                        &mut self.netstat_filter,
+                        220.0,
+                        34.0,
+                        "協定 / IP / PID / 程式名稱",
                     );
+
+                    ui.add_space(4.0);
+                    let quick_filters = [
+                        ("全部", ""),
+                        ("ESTABLISHED", "ESTABLISHED"),
+                        ("LISTENING", "LISTENING"),
+                        ("TIME_WAIT", "TIME_WAIT"),
+                    ];
+                    for (label, value) in quick_filters {
+                        let is_active = self.netstat_filter.trim().eq_ignore_ascii_case(value);
+                        let resp = if is_active {
+                            primary_button(ui, label, Vec2::new(0.0, 32.0))
+                        } else {
+                            secondary_button(ui, label, Vec2::new(0.0, 32.0))
+                        };
+                        if resp.clicked() {
+                            self.netstat_filter = value.to_string();
+                        }
+                    }
                 },
             );
-            ui.add_space(10.0);
+
+            if !self.netstat_action_msg.is_empty() {
+                ui.add_space(6.0);
+                let msg_color = if self.netstat_action_msg.starts_with('✅') {
+                    SUCCESS_COLOR
+                } else {
+                    WARN_COLOR
+                };
+                ui.label(
+                    RichText::new(&self.netstat_action_msg)
+                        .size(13.5)
+                        .color(msg_color),
+                );
+            }
 
             let rows = self.netstat_rows.lock().unwrap().clone();
             let filter = self.netstat_filter.trim().to_lowercase();
-            let filtered: Vec<&NetstatRow> = rows
-                .iter()
+            let filtered: Vec<NetstatRow> = rows
+                .into_iter()
                 .filter(|r| {
                     filter.is_empty()
                         || r.proto.to_lowercase().contains(&filter)
@@ -1591,39 +1662,166 @@ impl NetToolApp {
                         || r.foreign_addr.to_lowercase().contains(&filter)
                         || r.state.to_lowercase().contains(&filter)
                         || r.pid.contains(&filter)
+                        || r.process_name.to_lowercase().contains(&filter)
                 })
                 .collect();
 
-            if rows.is_empty() {
+            if !filtered.is_empty() {
+                ui.add_space(6.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 40.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(
+                            RichText::new(format!("匯出目前篩選結果 ({} 筆)：", filtered.len()))
+                                .size(13.5)
+                                .strong(),
+                        );
+                        if secondary_button(ui, "📄 匯出 .xlsx", Vec2::new(115.0, 30.0)).clicked()
+                        {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .set_file_name("Netstat連線監控報告.xlsx")
+                                .add_filter("Excel 活頁簿", &["xlsx"])
+                                .save_file()
+                            {
+                                self.netstat_export_msg =
+                                    match export_netstat_to_xlsx(&filtered, &path) {
+                                        Ok(_) => format!("✅ 已匯出 Excel：{}", path.display()),
+                                        Err(e) => format!("❌ 匯出失敗：{}", e),
+                                    };
+                            }
+                        }
+                        if secondary_button(ui, "📊 匯出 .csv", Vec2::new(110.0, 30.0)).clicked()
+                        {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .set_file_name("Netstat連線監控報告.csv")
+                                .add_filter("CSV 逗號分隔檔", &["csv"])
+                                .save_file()
+                            {
+                                self.netstat_export_msg =
+                                    match export_netstat_to_csv(&filtered, &path) {
+                                        Ok(_) => format!("✅ 已匯出 CSV：{}", path.display()),
+                                        Err(e) => format!("❌ 匯出失敗：{}", e),
+                                    };
+                            }
+                        }
+                        if secondary_button(ui, "📑 匯出 .pdf", Vec2::new(110.0, 30.0)).clicked()
+                        {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .set_file_name("Netstat連線監控報告.pdf")
+                                .add_filter("PDF 文件", &["pdf"])
+                                .save_file()
+                            {
+                                self.netstat_export_msg =
+                                    match export_netstat_to_pdf(&filtered, &path) {
+                                        Ok(_) => format!("✅ 已匯出 PDF：{}", path.display()),
+                                        Err(e) => format!("❌ 匯出失敗：{}", e),
+                                    };
+                            }
+                        }
+                    },
+                );
+                if !self.netstat_export_msg.is_empty() {
+                    let color = if self.netstat_export_msg.starts_with('✅') {
+                        SUCCESS_COLOR
+                    } else {
+                        DANGER_COLOR
+                    };
+                    ui.label(
+                        RichText::new(&self.netstat_export_msg)
+                            .size(13.0)
+                            .color(color),
+                    );
+                }
+            }
+
+            ui.add_space(10.0);
+
+            if filtered.is_empty() && self.netstat_rows.lock().unwrap().is_empty() {
                 ui.label(
                     RichText::new("點擊「重新整理連線」以載入本機目前的 TCP / UDP 連線")
                         .color(TEXT_MUTED),
                 );
             } else {
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        egui::Grid::new("netstat_grid")
-                            .striped(true)
-                            .spacing([24.0, 8.0])
-                            .show(ui, |ui| {
-                                ui.label(RichText::new("協定").strong().color(TEXT_MUTED));
-                                ui.label(RichText::new("本機位址").strong().color(TEXT_MUTED));
-                                ui.label(RichText::new("外部位址").strong().color(TEXT_MUTED));
-                                ui.label(RichText::new("狀態").strong().color(TEXT_MUTED));
-                                ui.label(RichText::new("PID").strong().color(TEXT_MUTED));
-                                ui.end_row();
+                let mut need_refresh = false;
+                egui::ScrollArea::both().max_height(360.0).show(ui, |ui| {
+                    egui::Grid::new("netstat_grid")
+                        .striped(true)
+                        .spacing([18.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("協定").strong().color(TEXT_MUTED));
+                            ui.label(RichText::new("本機位址").strong().color(TEXT_MUTED));
+                            ui.label(RichText::new("外部位址").strong().color(TEXT_MUTED));
+                            ui.label(RichText::new("狀態").strong().color(TEXT_MUTED));
+                            ui.label(RichText::new("PID").strong().color(TEXT_MUTED));
+                            ui.label(RichText::new("程式名稱").strong().color(TEXT_MUTED));
+                            ui.label(RichText::new("操作").strong().color(TEXT_MUTED));
+                            ui.end_row();
 
-                                for r in filtered.iter().take(200) {
-                                    ui.label(RichText::new(&r.proto).monospace());
-                                    ui.label(RichText::new(&r.local_addr).monospace());
-                                    ui.label(RichText::new(&r.foreign_addr).monospace());
-                                    ui.label(RichText::new(&r.state));
-                                    ui.label(RichText::new(&r.pid).monospace());
-                                    ui.end_row();
-                                }
-                            });
-                    });
+                            for r in filtered.iter().take(200) {
+                                ui.label(RichText::new(&r.proto).monospace());
+                                ui.label(RichText::new(&r.local_addr).monospace());
+                                ui.label(RichText::new(&r.foreign_addr).monospace());
+                                ui.label(RichText::new(&r.state));
+                                ui.label(RichText::new(&r.pid).monospace());
+                                ui.label(RichText::new(&r.process_name).color(PRIMARY));
+
+                                ui.horizontal(|ui| {
+                                    #[cfg(target_os = "windows")]
+                                    if r.proto.eq_ignore_ascii_case("TCP")
+                                        && r.state == "ESTABLISHED"
+                                        && ui.small_button("✂ 斷線").clicked()
+                                    {
+                                        self.netstat_action_msg = match kill_single_tcp_connection(
+                                            &r.local_addr,
+                                            &r.foreign_addr,
+                                        ) {
+                                            Ok(_) => format!(
+                                                "✅ 已切斷連線 {} -> {}",
+                                                r.local_addr, r.foreign_addr
+                                            ),
+                                            Err(e) => format!("⚠ 斷線失敗：{}", e),
+                                        };
+                                        need_refresh = true;
+                                    }
+
+                                    let is_protected = is_protected_process(&r.process_name);
+                                    if r.pid != "0" && r.pid != "-" && !is_protected {
+                                        if ui.small_button("✖ 結束程式").clicked() {
+                                            let out = if cfg!(target_os = "windows") {
+                                                new_cmd("taskkill")
+                                                    .args(["/F", "/PID", &r.pid])
+                                                    .output()
+                                            } else {
+                                                new_cmd("kill").args(["-9", &r.pid]).output()
+                                            };
+                                            self.netstat_action_msg = match out {
+                                                Ok(o) if o.status.success() => format!(
+                                                    "✅ 已結束 PID {} ({})",
+                                                    r.pid, r.process_name
+                                                ),
+                                                Ok(o) => format!(
+                                                    "⚠ 無法結束：{}",
+                                                    decode_cmd_output(&o.stderr).trim()
+                                                ),
+                                                Err(e) => format!("⚠ 執行失敗：{}", e),
+                                            };
+                                            need_refresh = true;
+                                        }
+                                    } else if is_protected {
+                                        ui.label(
+                                            RichText::new("系統保護").size(12.0).color(TEXT_MUTED),
+                                        );
+                                    }
+                                });
+                                ui.end_row();
+                            }
+                        });
+                });
+
+                if need_refresh {
+                    *self.netstat_rows.lock().unwrap() = read_netstat();
+                }
             }
         });
     }
@@ -1644,7 +1842,7 @@ impl NetToolApp {
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new("程式版本：0.1.0")
+                RichText::new("程式版本：0.2.0")
                     .size(16.0)
                     .strong()
                     .color(SUCCESS_COLOR),
@@ -1669,10 +1867,7 @@ impl NetToolApp {
             ui.add_space(12.0);
 
             ui.label(
-                RichText::new(
-                    "本軟體採用寬鬆的 MIT 授權條款 (MIT License) 釋出。",
-                )
-                .size(14.5),
+                RichText::new("本軟體採用寬鬆的 MIT 授權條款 (MIT License) 釋出。").size(14.5),
             );
             ui.add_space(8.0);
 
@@ -1701,6 +1896,67 @@ fn decode_cmd_output(bytes: &[u8]) -> String {
 }
 
 // ---------- 後端邏輯 ----------
+
+fn is_protected_process(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    matches!(
+        lower.as_str(),
+        "system"
+            | "system idle process"
+            | "svchost.exe"
+            | "explorer.exe"
+            | "csrss.exe"
+            | "wininit.exe"
+            | "services.exe"
+            | "lsass.exe"
+            | "smss.exe"
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn kill_single_tcp_connection(local_addr: &str, foreign_addr: &str) -> Result<(), String> {
+    #[repr(C)]
+    struct MibTcpRow {
+        dw_state: u32,
+        dw_local_addr: u32,
+        dw_local_port: u32,
+        dw_remote_addr: u32,
+        dw_remote_port: u32,
+    }
+
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn SetTcpEntry(p_tcp_row: *mut MibTcpRow) -> u32;
+    }
+
+    let local: SocketAddr = local_addr
+        .parse()
+        .map_err(|_| "僅支援 IPv4 連線".to_string())?;
+    let remote: SocketAddr = foreign_addr
+        .parse()
+        .map_err(|_| "僅支援 IPv4 連線".to_string())?;
+
+    let (SocketAddr::V4(l4), SocketAddr::V4(r4)) = (local, remote) else {
+        return Err("僅支援 IPv4 連線".to_string());
+    };
+
+    let mut row = MibTcpRow {
+        dw_state: 12, // MIB_TCP_STATE_DELETE_TCB
+        dw_local_addr: u32::from_ne_bytes(l4.ip().octets()),
+        dw_local_port: (l4.port().to_be() as u32),
+        dw_remote_addr: u32::from_ne_bytes(r4.ip().octets()),
+        dw_remote_port: (r4.port().to_be() as u32),
+    };
+
+    let ret = unsafe { SetTcpEntry(&mut row) };
+    if ret == 0 {
+        Ok(())
+    } else if ret == 317 || ret == 5 {
+        Err("權限不足，請右鍵「以系統管理員身分執行」本程式".to_string())
+    } else {
+        Err(format!("SetTcpEntry 失敗 (錯誤碼: {})", ret))
+    }
+}
 
 fn get_ip_config_summary() -> Result<String, std::io::Error> {
     let output = if cfg!(target_os = "windows") {
@@ -1998,6 +2254,20 @@ fn detect_mtu(target: &str) -> String {
 }
 
 fn read_netstat() -> Vec<NetstatRow> {
+    // 透過 sysinfo 0.31.4 建立 PID -> 程式名稱 的對照表
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
+    let pid_map: HashMap<String, String> = sys
+        .processes()
+        .iter()
+        .map(|(pid, proc_)| {
+            (
+                pid.as_u32().to_string(),
+                proc_.name().to_string_lossy().to_string(),
+            )
+        })
+        .collect();
+
     let out = if cfg!(target_os = "windows") {
         new_cmd("netstat").args(["-ano"]).output()
     } else {
@@ -2031,12 +2301,21 @@ fn read_netstat() -> Vec<NetstatRow> {
                     parts.get(4).copied().unwrap_or("-").to_string(),
                 )
             };
+            let process_name = if pid == "0" {
+                "System Idle Process".to_string()
+            } else {
+                pid_map
+                    .get(&pid)
+                    .cloned()
+                    .unwrap_or_else(|| "未知 / 已結束".to_string())
+            };
             rows.push(NetstatRow {
                 proto,
                 local_addr,
                 foreign_addr,
                 state,
                 pid,
+                process_name,
             });
         }
     }
@@ -2439,6 +2718,103 @@ fn export_to_pdf(hosts: &[LanHost], path: &std::path::Path) -> Result<(), String
         );
         current_layer.use_text(&line, 8.5, Mm(15.0), Mm(y), &font);
         y -= 7.0;
+    }
+
+    let file = File::create(path).map_err(|e| e.to_string())?;
+    doc.save(&mut BufWriter::new(file))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ---------- Netstat 報告匯出 (.csv / .xlsx / .pdf) ----------
+
+fn export_netstat_to_csv(rows: &[NetstatRow], path: &std::path::Path) -> Result<(), String> {
+    let mut file = File::create(path).map_err(|e| e.to_string())?;
+    // 寫入 UTF-8 BOM，讓 Excel 開啟中文不亂碼
+    file.write_all(&[0xEF, 0xBB, 0xBF])
+        .map_err(|e| e.to_string())?;
+    writeln!(file, "協定,本機位址,外部位址,狀態,PID,程式名稱").map_err(|e| e.to_string())?;
+
+    for r in rows {
+        writeln!(
+            file,
+            "\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\"",
+            r.proto, r.local_addr, r.foreign_addr, r.state, r.pid, r.process_name
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn export_netstat_to_xlsx(rows: &[NetstatRow], path: &std::path::Path) -> Result<(), String> {
+    let mut workbook = Workbook::new();
+    let worksheet = workbook.add_worksheet();
+    let header_format = Format::new().set_bold();
+    let headers = ["協定", "本機位址", "外部位址", "狀態", "PID", "程式名稱"];
+    for (col, h) in headers.iter().enumerate() {
+        worksheet
+            .write_string_with_format(0, col as u16, *h, &header_format)
+            .map_err(|e| e.to_string())?;
+    }
+    for (row_idx, r_data) in rows.iter().enumerate() {
+        let r = (row_idx + 1) as u32;
+        worksheet
+            .write_string(r, 0, &r_data.proto)
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(r, 1, &r_data.local_addr)
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(r, 2, &r_data.foreign_addr)
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(r, 3, &r_data.state)
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(r, 4, &r_data.pid)
+            .map_err(|e| e.to_string())?;
+        worksheet
+            .write_string(r, 5, &r_data.process_name)
+            .map_err(|e| e.to_string())?;
+    }
+    worksheet.autofit();
+    workbook.save(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn export_netstat_to_pdf(rows: &[NetstatRow], path: &std::path::Path) -> Result<(), String> {
+    let (doc, page1, layer1) =
+        PdfDocument::new("Netstat 連線監控報告", Mm(297.0), Mm(210.0), "Layer 1");
+    let font = load_pdf_font(&doc)?;
+
+    let mut current_layer = doc.get_page(page1).get_layer(layer1);
+    current_layer.use_text(
+        "本機連接埠與連線監控報告 - Netstat (Wei的網路小工具)",
+        16.0,
+        Mm(15.0),
+        Mm(195.0),
+        &font,
+    );
+
+    let header_line = format!(
+        "{:<6} | {:<24} | {:<24} | {:<13} | {:<7} | {}",
+        "協定", "本機位址", "外部位址", "狀態", "PID", "程式名稱"
+    );
+    current_layer.use_text(&header_line, 9.0, Mm(15.0), Mm(183.0), &font);
+
+    let mut y = 175.0_f32;
+    for r in rows {
+        if y < 18.0 {
+            let (page, layer) = doc.add_page(Mm(297.0), Mm(210.0), "Layer 1");
+            current_layer = doc.get_page(page).get_layer(layer);
+            y = 192.0;
+        }
+        let line = format!(
+            "{:<6} | {:<24} | {:<24} | {:<13} | {:<7} | {}",
+            r.proto, r.local_addr, r.foreign_addr, r.state, r.pid, r.process_name
+        );
+        current_layer.use_text(&line, 8.0, Mm(15.0), Mm(y), &font);
+        y -= 6.5;
     }
 
     let file = File::create(path).map_err(|e| e.to_string())?;
