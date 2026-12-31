@@ -10,7 +10,7 @@ fn main() {
         );
         res.set("CompanyName", "新北市立正德國民中學 林明緯");
         res.set("LegalCopyright", "Copyright © 2026 林明緯 (MIT License)");
-        res.set("FileVersion", "0.2.0");
+        res.set("FileVersion", "0.2.1");
         res.set("ProductVersion", "0.2.0");
         res.compile().unwrap();
     }

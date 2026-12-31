@@ -1842,7 +1842,7 @@ impl NetToolApp {
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new("程式版本：0.2.0")
+                RichText::new("程式版本：0.2.1")
                     .size(16.0)
                     .strong()
                     .color(SUCCESS_COLOR),
@@ -1972,8 +1972,11 @@ fn find_default_gateway() -> Option<String> {
     let re_ip = regex::Regex::new(r"(\d{1,3}(?:\.\d{1,3}){3})").unwrap();
     for line in ipconfig.lines() {
         if line.contains("預設閘道") || line.contains("Default Gateway") {
-            if let Some(cap) = re_ip.find(line) {
-                return Some(cap.as_str().to_string());
+            for cap in re_ip.find_iter(line) {
+                let ip = cap.as_str();
+                if ip != "0.0.0.0" && !ip.starts_with("127.") {
+                    return Some(ip.to_string());
+                }
             }
         }
     }
@@ -1983,12 +1986,12 @@ fn find_default_gateway() -> Option<String> {
 fn ping_once_ms(target: &str) -> Option<f32> {
     let output = if cfg!(target_os = "windows") {
         new_cmd("ping")
-            .args(["-n", "1", "-w", "800", target])
+            .args(["-n", "2", "-w", "1500", target])
             .output()
             .ok()?
     } else {
         new_cmd("ping")
-            .args(["-c", "1", "-W", "1", target])
+            .args(["-c", "2", "-W", "1", target])
             .output()
             .ok()?
     };
@@ -2028,14 +2031,17 @@ fn run_health_check(steps: Arc<Mutex<Vec<HealthStep>>>, ctx: egui::Context) {
     ctx.request_repaint();
 
     // 2. 預設閘道
-    if let Some(gw) = find_default_gateway() {
-        if let Some(ms) = ping_once_ms(&gw) {
+    let mut gw_failed = false;
+    let gw_ip = find_default_gateway();
+    if let Some(gw) = &gw_ip {
+        if let Some(ms) = ping_once_ms(gw) {
             steps.lock().unwrap()[1].ok = Some(true);
             steps.lock().unwrap()[1].detail = format!("閘道 {} 回應正常 ({:.1} ms)", gw, ms);
         } else {
+            gw_failed = true;
             steps.lock().unwrap()[1].ok = Some(false);
             steps.lock().unwrap()[1].detail =
-                format!("無法 Ping 通預設閘道 {}（請檢查網線或交換器）", gw);
+                format!("無法 Ping 通預設閘道 {}（等待後續外網檢測確認）", gw);
         }
     } else {
         steps.lock().unwrap()[1].ok = Some(false);
@@ -2044,14 +2050,16 @@ fn run_health_check(steps: Arc<Mutex<Vec<HealthStep>>>, ctx: egui::Context) {
     ctx.request_repaint();
 
     // 3. 外網 IP (8.8.8.8)
-    if let Some(ms) = ping_once_ms("8.8.8.8") {
+    let wan_ok = if let Some(ms) = ping_once_ms("8.8.8.8") {
         steps.lock().unwrap()[2].ok = Some(true);
         steps.lock().unwrap()[2].detail = format!("外網 8.8.8.8 連線正常 ({:.1} ms)", ms);
+        true
     } else {
         steps.lock().unwrap()[2].ok = Some(false);
         steps.lock().unwrap()[2].detail =
             "無法連通外網 8.8.8.8（可能是 ISP 斷線或防火牆阻擋）".to_string();
-    }
+        false
+    };
     ctx.request_repaint();
 
     // 4. DNS 解析
@@ -2078,14 +2086,28 @@ fn run_health_check(steps: Arc<Mutex<Vec<HealthStep>>>, ctx: egui::Context) {
             .unwrap();
         client.get("https://www.google.com").send().await
     });
-    match http_res {
+    let https_ok = match http_res {
         Ok(resp) => {
             steps.lock().unwrap()[4].ok = Some(true);
             steps.lock().unwrap()[4].detail = format!("HTTPS 連線成功 (HTTP {})", resp.status());
+            true
         }
         Err(e) => {
             steps.lock().unwrap()[4].ok = Some(false);
             steps.lock().unwrap()[4].detail = format!("HTTPS 連線失敗：{}", e);
+            false
+        }
+    };
+
+    // 若閘道未回應 Ping，但外網 8.8.8.8 或 HTTPS 正常，將閘道狀態修正為正常並加註說明
+    if gw_failed && (wan_ok || https_ok) {
+        if let Some(gw) = gw_ip {
+            let mut s = steps.lock().unwrap();
+            s[1].ok = Some(true);
+            s[1].detail = format!(
+                "閘道 {} 未回應 Ping（可能設備阻擋或限速 ICMP），但外網連線正常",
+                gw
+            );
         }
     }
     ctx.request_repaint();
